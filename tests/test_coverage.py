@@ -2156,9 +2156,11 @@ def test_skipped_measurements_still_tell_the_senders_bit(
         measurement(4, sender_node_id=ahead, ok_to_mqtt=False, heard_at_ms=now + DAY_MS),
     )
 
-    assert reply["saved"] == 0
+    assert (reply["saved"], reply["last_seq"], reply["heard"]) == (0, 4, [])
     assert set(reply["skipped"]) == {"too_close", "no_position", "too_old", "in_future"}
     assert sorted(opt_outs(connection)) == [close, unplaced]
+    # Nothing saved, so no session keeps the surveyor's radio.
+    assert connection.execute("SELECT count(*) FROM coverage_session").fetchone()[0] == 0
 
 
 def test_relayed_packets_follow_the_relays_own_bit(

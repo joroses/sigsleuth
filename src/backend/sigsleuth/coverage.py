@@ -409,67 +409,76 @@ def save_upload(
         connection.executemany(
             "DELETE FROM coverage_measurement WHERE id = ?", [(id_,) for id_ in replaced]
         )
-        connection.execute(
-            """
-            INSERT INTO coverage_session (
-                uuid, receiver_node_id, receiver_name, modem_preset, spreading_factor,
-                bandwidth_khz, frequency_mhz, app_version, first_uploaded_at, last_uploaded_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?9, ?9)
-            ON CONFLICT (uuid) DO UPDATE SET
-                receiver_node_id = excluded.receiver_node_id,
-                receiver_name = excluded.receiver_name,
-                modem_preset = excluded.modem_preset,
-                spreading_factor = excluded.spreading_factor,
-                bandwidth_khz = excluded.bandwidth_khz,
-                frequency_mhz = excluded.frequency_mhz,
-                app_version = excluded.app_version,
-                last_uploaded_at = max(last_uploaded_at, excluded.last_uploaded_at)
-            """,
-            (
-                session.id,
-                session.receiver_node_id,
-                session.receiver_name,
-                session.modem_preset,
-                session.spreading_factor,
-                session.bandwidth_khz,
-                session.frequency_mhz,
-                session.app_version,
-                now,
-            ),
-        )
-        session_row_id = connection.execute(
-            "SELECT id FROM coverage_session WHERE uuid = ?", (session.id,)
-        ).fetchone()[0]
-        for row, point in zip(measured, points, strict=True):
-            saved += connection.execute(
+        # No session without a measurement: it would keep the surveyor's radio
+        # with nothing to show.
+        if measured:
+            connection.execute(
                 """
-                INSERT OR IGNORE INTO coverage_measurement (
-                    session_row_id, seq, heard_at, latitude, longitude, accuracy_m, fix_age_ms,
-                    sender_node_id, recipient_node_id, packet_id,
-                    rx_snr, rx_rssi, hop_start, hop_limit, relay_byte, ok_to_mqtt, default_key,
-                    cell_x, cell_y, heard_node_id, heard_how, candidates, margin_db
-                ) VALUES (
-                    :session_row_id, :seq, :heard_at, :latitude, :longitude, :accuracy_m,
-                    :fix_age_ms, :sender_node_id, :recipient_node_id, :packet_id,
-                    :rx_snr, :rx_rssi, :hop_start, :hop_limit, :relay_byte, :ok_to_mqtt,
-                    :default_key,
-                    :cell_x, :cell_y, :heard_node_id, :heard_how, :candidates, :margin_db
-                )
+                INSERT INTO coverage_session (
+                    uuid, receiver_node_id, receiver_name, modem_preset, spreading_factor,
+                    bandwidth_khz, frequency_mhz, app_version, first_uploaded_at, last_uploaded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?9, ?9)
+                ON CONFLICT (uuid) DO UPDATE SET
+                    receiver_node_id = excluded.receiver_node_id,
+                    receiver_name = excluded.receiver_name,
+                    modem_preset = excluded.modem_preset,
+                    spreading_factor = excluded.spreading_factor,
+                    bandwidth_khz = excluded.bandwidth_khz,
+                    frequency_mhz = excluded.frequency_mhz,
+                    app_version = excluded.app_version,
+                    last_uploaded_at = max(last_uploaded_at, excluded.last_uploaded_at)
                 """,
-                {
-                    **row,
-                    "session_row_id": session_row_id,
-                    "cell_x": point.cell_x,
-                    "cell_y": point.cell_y,
-                    "heard_node_id": point.heard.node_id,
-                    "heard_how": point.heard.how,
-                    "candidates": point.heard.candidates,
-                    "margin_db": point.margin_db,
-                },
-            ).rowcount
+                (
+                    session.id,
+                    session.receiver_node_id,
+                    session.receiver_name,
+                    session.modem_preset,
+                    session.spreading_factor,
+                    session.bandwidth_khz,
+                    session.frequency_mhz,
+                    session.app_version,
+                    now,
+                ),
+            )
+            session_row_id = connection.execute(
+                "SELECT id FROM coverage_session WHERE uuid = ?", (session.id,)
+            ).fetchone()[0]
+            for row, point in zip(measured, points, strict=True):
+                saved += connection.execute(
+                    """
+                    INSERT OR IGNORE INTO coverage_measurement (
+                        session_row_id, seq, heard_at, latitude, longitude, accuracy_m, fix_age_ms,
+                        sender_node_id, recipient_node_id, packet_id,
+                        rx_snr, rx_rssi, hop_start, hop_limit, relay_byte, ok_to_mqtt, default_key,
+                        cell_x, cell_y, heard_node_id, heard_how, candidates, margin_db
+                    ) VALUES (
+                        :session_row_id, :seq, :heard_at, :latitude, :longitude, :accuracy_m,
+                        :fix_age_ms, :sender_node_id, :recipient_node_id, :packet_id,
+                        :rx_snr, :rx_rssi, :hop_start, :hop_limit, :relay_byte, :ok_to_mqtt,
+                        :default_key,
+                        :cell_x, :cell_y, :heard_node_id, :heard_how, :candidates, :margin_db
+                    )
+                    """,
+                    {
+                        **row,
+                        "session_row_id": session_row_id,
+                        "cell_x": point.cell_x,
+                        "cell_y": point.cell_y,
+                        "heard_node_id": point.heard.node_id,
+                        "heard_how": point.heard.how,
+                        "candidates": point.heard.candidates,
+                        "margin_db": point.margin_db,
+                    },
+                ).rowcount
         for sender, bit, heard_at in bits:
             save_bit(connection, sender, bit, heard_at)
         refresh_opt_outs(connection, {sender for sender, _, _ in bits})
+    seqs = [m.seq for m in upload.measurements]
+    last_seq = max(seqs) if seqs else None
+    if not measured:
+        return UploadResult(
+            saved=0, already_saved=0, skipped=dict(skipped), last_seq=last_seq, heard=[], nodes=[]
+        )
     # Already saved rows too: when rescoring fails after the insert commits,
     # the phone gets a 503 and resends the batch, which saves nothing.
     rescore_recent(
@@ -479,7 +488,6 @@ def save_upload(
         {int(row["seq"]) for row in measured},
         alive_days=alive_days,
     )
-    seqs = [m.seq for m in upload.measurements]
     maybe = {m.seq: point.heard.maybe for m, point in zip(usable, points, strict=True)}
     news = new_flags(connection, session_row_id, list(maybe), alive_days=alive_days)
     heard = []
@@ -507,7 +515,7 @@ def save_upload(
         saved=saved,
         already_saved=len(measured) - saved,
         skipped=dict(skipped),
-        last_seq=max(seqs) if seqs else None,
+        last_seq=last_seq,
         heard=heard,
         nodes=[UploadNode(n.node_id, n.long_name, n.short_name) for n in named.values()],
     )

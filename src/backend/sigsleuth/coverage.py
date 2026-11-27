@@ -1465,8 +1465,8 @@ def cell_level(zoom: float) -> int:
 @dataclass(frozen=True)
 class CoverageCell:
     """One coverage cell at the list's level: the Web Mercator tile (x, y).
-    average_margin and best_margin are the SNR margins above the survey
-    node's floor, in dB; None when no measurement had one. spreading_factor
+    average_margin is the SNR margin above the survey node's floor, in dB;
+    None when no measurement had one. spreading_factor
     is the one all its measurements' surveys ran on, None when they mix or
     one is unknown. nodes counts the distinct heard nodes."""
 
@@ -1474,7 +1474,6 @@ class CoverageCell:
     y: int
     measurements: int
     average_margin: float | None
-    best_margin: float | None
     average_snr: float | None
     spreading_factor: int | None
     nodes: int
@@ -1521,8 +1520,7 @@ def coverage_cells(
     rows = connection.execute(
         f"""
         SELECT m.cell_x >> :shift AS x, m.cell_y >> :shift AS y, count(*) AS measurements,
-               avg(m.margin_db) AS average_margin, max(m.margin_db) AS best_margin,
-               avg(m.rx_snr) AS average_snr,
+               avg(m.margin_db) AS average_margin, avg(m.rx_snr) AS average_snr,
                CASE WHEN count(s.spreading_factor) = count(*)
                     AND min(s.spreading_factor) = max(s.spreading_factor)
                     THEN min(s.spreading_factor) END AS spreading_factor,
@@ -1550,7 +1548,6 @@ def coverage_cells(
             y=int(row["y"]),
             measurements=int(row["measurements"]),
             average_margin=_round(row["average_margin"]),
-            best_margin=_round(row["best_margin"]),
             average_snr=_round(row["average_snr"]),
             spreading_factor=row["spreading_factor"],
             nodes=int(row["nodes"]),

@@ -235,10 +235,6 @@ function savedCamera(): Camera | null {
   return null;
 }
 
-// The two-click route on empty map: its first point, or why it failed.
-type RouteClick =
-  { point: maplibregl.LngLat; router: MapNode } | { error: string };
-
 /** A new selection fits again and drops any pending fit. */
 interface Selection {
   nodeId: number;
@@ -392,12 +388,7 @@ export function MapView({
   // The only links shown; null shows them all.
   const linkFocus = useRef<string[] | null>(null);
   // The route shown, for the map's click handlers.
-  const routeState = useRef<{
-    from: number;
-    picking: boolean;
-    fromMap: boolean;
-  } | null>(null);
-  const nodeChosen = useRef(false);
+  const routeState = useRef<{ from: number; picking: boolean } | null>(null);
   // The shown traceroute's channel, whose links its hops choose on the map.
   const tracerouteChannel = useRef<string | null>(null);
   // The traceroute layer's latest data, for the next style load.
@@ -405,14 +396,6 @@ export function MapView({
     features: GeoJSON.FeatureCollection;
     hop: DirectedHop | null;
   }>({ features: NO_FEATURES, hop: null });
-  const routeClick = useRef<RouteClick | null>(null);
-  const [shownRouteClick, setShownRouteClick] = useState<RouteClick | null>(
-    null,
-  );
-  const setRouteClick = useCallback((click: RouteClick | null) => {
-    routeClick.current = click;
-    setShownRouteClick(click);
-  }, []);
   const [seenWindow, setSeenWindow] = useSetting<SeenWindow>(
     "seenWindow",
     DEFAULT_SEEN_WINDOW,
@@ -618,19 +601,17 @@ export function MapView({
     [tracerouteDetail.data, traceroutePacket, tracerouteHop],
   );
   // A route from the selected node: its other end is being picked while `to`
-  // is null. One drawn by two map clicks (fromMap) clears with its node.
+  // is null.
   const [route, setRoute] = useViewState<{
     from: number;
     to: number | null;
-    fromMap?: boolean;
   } | null>("map.route", null);
   // The route's links, between placed nodes, whatever "Observed at least" and
   // the length filter say.
   const routeFrom =
     route !== null && route.from === selection?.nodeId ? route.from : null;
   const routeEnd = routeFrom === null ? null : (route?.to ?? null);
-  // Routes always walk traceroute links, so the layer can stay off and leave
-  // the map clear to click.
+  // Routes always walk traceroute links, even with that layer off.
   const tracerouteFiltered = useLinkLayer(
     linkChoice.traceroute || routeFrom !== null ? urls.traceroute : null,
     chosenAt,
@@ -871,25 +852,6 @@ export function MapView({
     setRoute(null);
   }, [setChosenLinkKey, setRoute]);
 
-  // A new choice or filter cancels a half-made route.
-  const routeClickFor = [
-    selection,
-    unknownCoverage,
-    chosenLinkKey,
-    selectedCell,
-    nodeFilter,
-    shownWindow,
-  ];
-  const [routeClickMadeFor, setRouteClickMadeFor] = useState(routeClickFor);
-  if (routeClickFor.some((value, i) => value !== routeClickMadeFor[i])) {
-    setRouteClickMadeFor(routeClickFor);
-    setShownRouteClick(null);
-  }
-  useEffect(() => {
-    nodeChosen.current = selection !== null || unknownCoverage;
-    routeClick.current = shownRouteClick;
-  }, [selection, unknownCoverage, shownRouteClick]);
-
   useEffect(() => {
     nodesById.current = nodeMap;
   }, [nodeMap]);
@@ -1059,11 +1021,7 @@ export function MapView({
     routeState.current =
       activeRoute === null
         ? null
-        : {
-            from: activeRoute.from,
-            picking: activeRoute.to === null,
-            fromMap: activeRoute.fromMap === true,
-          };
+        : { from: activeRoute.from, picking: activeRoute.to === null };
   }, [activeRoute]);
 
   // The sidebar needs the message count even with Text reach off. Like
@@ -1273,7 +1231,7 @@ export function MapView({
       if (!restoringView) select(node);
       setNodeLinked(true);
       if (!restoringView && linkView?.to !== undefined)
-        setRoute({ from: wanted, to: linkView.to, fromMap: true });
+        setRoute({ from: wanted, to: linkView.to });
     };
     const loaded = page.items.find((node) => node.node_id === wanted);
     if (loaded !== undefined) {
@@ -1508,33 +1466,12 @@ export function MapView({
     };
     const chooseNode = (node: MapNode) => {
       closeSpider();
-      setRouteClick(null);
       const routing = routeState.current;
       if (routing?.picking) {
         if (node.node_id !== routing.from)
           setRoute({ from: routing.from, to: node.node_id });
       } else select(node);
       setCollapsed(false);
-    };
-    const nearestRouter = (location: maplibregl.LngLat) => {
-      let nearest: MapNode | null = null;
-      let distance = Infinity;
-      for (const node of nodesById.current.values()) {
-        if (
-          node.role !== "ROUTER" &&
-          node.role !== "ROUTER_LATE" &&
-          node.role !== "ROUTER_CLIENT"
-        )
-          continue;
-        const meters = location.distanceTo(
-          new maplibregl.LngLat(node.longitude, node.latitude),
-        );
-        if (meters < distance) {
-          nearest = node;
-          distance = meters;
-        }
-      }
-      return nearest;
     };
     const openSpider = (nodes: MapNode[]) => {
       closeSpider();
@@ -1604,13 +1541,10 @@ export function MapView({
     // MapLibre sends no click after a drag, so only still clicks count. Like
     // the sidebar's back button, a click on empty map goes back one step:
     // from a link or cell to the node selected before, else to nothing
-    // selected. With nothing selected, two clicks draw a route between the
-    // routers nearest them, and one more clears it.
+    // selected.
     const selectMapPoint = (event: maplibregl.MapMouseEvent) => {
       // A double-click counts as one click.
       if (event.originalEvent.detail > 1) return;
-      const start = routeClick.current;
-      setRouteClick(null);
       if (onNodeAt(event.point)) return;
       const cell = cellAt(event.point);
       if (cell !== undefined) {
@@ -1627,28 +1561,8 @@ export function MapView({
       if (tracerouteChannel.current !== null) setTraceroute(null);
       else if (selectedLinkKey.current !== null) setChosenLinkKey(null);
       else if (cellChosen.current) setSelectedCell(null);
-      else if (routeState.current?.fromMap === false) setRoute(null);
-      else if (nodeChosen.current) clearSelection();
-      else {
-        const to = nearestRouter(event.lngLat);
-        if (to === null) {
-          setRouteClick({ error: "No routers match the node filters." });
-          return;
-        }
-        if (
-          start === null ||
-          "error" in start ||
-          to.node_id === start.router.node_id
-        ) {
-          setRouteClick({ point: event.lngLat, router: to });
-          return;
-        }
-        closeSpider();
-        hideCellPopup();
-        select(start.router);
-        setRoute({ from: start.router.node_id, to: to.node_id, fromMap: true });
-        setCollapsed(false);
-      }
+      else if (routeState.current !== null) setRoute(null);
+      else clearSelection();
     };
     const expandCluster = (event: maplibregl.MapLayerMouseEvent) => {
       const feature = event.features?.[0];
@@ -1784,7 +1698,6 @@ export function MapView({
       updateCoverageView();
     };
     const onStyleLoading = () => {
-      setRouteClick(null);
       closeSpider();
       styleLoading = true;
     };
@@ -2089,18 +2002,6 @@ export function MapView({
     sharedTraceroute,
     sharedLink,
   ]);
-
-  useEffect(() => {
-    if (readyMap === null || shownRouteClick === null) return;
-    if ("error" in shownRouteClick) return;
-    // Clicks reach the nodes under the pin.
-    const pin = new maplibregl.Marker().setLngLat(shownRouteClick.point);
-    pin.getElement().style.pointerEvents = "none";
-    pin.addTo(readyMap);
-    return () => {
-      pin.remove();
-    };
-  }, [readyMap, shownRouteClick]);
 
   // A route's ends and links are fitted once. Without a route, the camera only
   // brings its ends into view.
@@ -2506,8 +2407,6 @@ export function MapView({
             </StatusPanel>
           ) : mapMessage !== null ? (
             <StatusPanel tone="error">{mapMessage}</StatusPanel>
-          ) : shownRouteClick !== null && "error" in shownRouteClick ? (
-            <StatusPanel tone="error">{shownRouteClick.error}</StatusPanel>
           ) : null}
         </div>
         <MapFilterPanel
@@ -2605,11 +2504,6 @@ export function MapView({
             />
           )}
           <div ref={lists} className="sidebar-lists" hidden={shown !== null}>
-            <p className="map-route-hint">
-              {shownRouteClick !== null && "point" in shownRouteClick
-                ? `From ${nodeLabel(shownRouteClick.router)}: click a second point.`
-                : "Click two points on the map for a route."}
-            </p>
             <SidebarTabs
               tabs={[
                 {
@@ -2759,11 +2653,7 @@ export function MapView({
                   onReverse={(to) => {
                     // A route starts at the selected node.
                     select(to);
-                    setRoute({
-                      from: to.node_id,
-                      to: activeRoute.from,
-                      fromMap: activeRoute.fromMap,
-                    });
+                    setRoute({ from: to.node_id, to: activeRoute.from });
                   }}
                 />
               ) : detailNode === null && unplacedNode !== null ? (

@@ -2122,7 +2122,7 @@ def test_a_node_that_turns_ok_to_mqtt_off_reads_as_an_unknown_relay(
     # Its newest bit is off: all its measurements colour the cell, earlier
     # ones too, as an unknown relay's with its byte, and nothing names it.
     cells = client.get("/api/v1/coverage/cells", params={**AREA, "zoom": 6}).json()["cells"]
-    assert [(cell["measurements"], cell["nodes"]) for cell in cells] == [(3, 1)]
+    assert [(cell["measurements"], cell["nodes"]) for cell in cells] == [(3, 2)]
     assert cell_measurements(client, node=OPTED_OUT) == 0
     assert client.get("/api/v1/coverage/extent", params={"node": OPTED_OUT}).json() is None
     detail = fine_cell_detail(client, *PHONE)
@@ -2354,7 +2354,7 @@ def test_unknown_relay_extent_matches_the_count_in_view(client: TestClient) -> N
     ).json()
     assert len(filtered["cells"]) == 2
     assert sum(cell["measurements"] for cell in filtered["cells"]) == 2
-    assert all(cell["nodes"] == 0 for cell in filtered["cells"])
+    assert all(cell["nodes"] == 1 for cell in filtered["cells"])
     x, y = fine_cell(41.8, 1.4)
     detail = client.get(f"/api/v1/coverage/cells/17/{x}/{y}?unknown=true").json()
     assert detail["measurements"] == 1

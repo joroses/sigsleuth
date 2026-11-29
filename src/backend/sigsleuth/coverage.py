@@ -1532,7 +1532,8 @@ def coverage_cells(
                CASE WHEN count(s.spreading_factor) = count(*)
                     AND min(s.spreading_factor) = max(s.spreading_factor)
                     THEN min(s.spreading_factor) END AS spreading_factor,
-               count(DISTINCT {_SHOWN}) AS nodes
+               count(DISTINCT {_SHOWN})
+                 + count(DISTINCT CASE WHEN {_SHOWN} IS NULL THEN m.relay_byte END) AS nodes
         FROM {_MEASUREMENTS}
         JOIN coverage_session AS s ON s.id = m.session_row_id
         WHERE m.cell_x BETWEEN :x0 AND :x1 AND m.cell_y BETWEEN :y0 AND :y1{filters}

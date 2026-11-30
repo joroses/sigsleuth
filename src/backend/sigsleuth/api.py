@@ -798,7 +798,7 @@ def create_app(
         south: Annotated[float, Query(ge=-90, le=90)],
         east: Annotated[float, Query(ge=-180, le=180)],
         north: Annotated[float, Query(ge=-90, le=90)],
-        zoom: Annotated[float, Query(ge=0, le=24)],
+        zoom: Annotated[int, Query(ge=0, le=24)],
         node: Annotated[int | None, Query(ge=1, le=0xFFFFFFFF)] = None,
         channel: str | None = None,
         unknown: bool = False,

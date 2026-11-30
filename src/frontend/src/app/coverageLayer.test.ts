@@ -5,6 +5,7 @@ import {
   buildCoverageLines,
   cellBounds,
   cellsInView,
+  coverageCellsUrl,
   coverageNodesUrl,
   nextCoverageArea,
   viewSpreadingFactor,
@@ -50,6 +51,12 @@ describe("coverage cells", () => {
     expect(coverageNodesUrl(view, null)).toBe(
       "/api/v1/coverage/nodes?west=-180.0000&south=40.0000&east=2.1235&north=41.0000",
     );
+  });
+
+  it("asks for cells at the whole zoom it refetches on", () => {
+    const view = { west: 0, south: 40, east: 2, north: 41, zoom: 8.96 };
+    const url = new URL(coverageCellsUrl(view, null, null), "http://x");
+    expect(url.searchParams.get("zoom")).toBe("8");
   });
 
   it("asks again only when the map leaves the area fetched or its level", () => {

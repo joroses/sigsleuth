@@ -1313,7 +1313,7 @@ def test_cells_group_measurements_at_the_zoom_level(
     heard(client, connection, hop_start=2, hop_limit=1, latitude=PHONE[0] + 0.003)
     heard(client, connection, hop_start=3, hop_limit=3, relay_byte=SENDER & 0xFF, latitude=42.2)
 
-    fine = client.get("/api/v1/coverage/cells", params={**AREA, "zoom": 11.5}).json()
+    fine = client.get("/api/v1/coverage/cells", params={**AREA, "zoom": 11}).json()
     assert fine["level"] == 17
     assert sorted(cell["measurements"] for cell in fine["cells"]) == [1, 1, 1]
     coarse = client.get("/api/v1/coverage/cells", params={**AREA, "zoom": 6}).json()

@@ -1465,9 +1465,9 @@ def other_sessions(connection: sqlite3.Connection, channel: str | None) -> list[
     ]
 
 
-def cell_level(zoom: float) -> int:
-    """The cell level the map shows at a zoom."""
-    return min(max(math.floor(zoom) + CELL_ZOOM_OFFSET, MIN_CELL_LEVEL), FINE_LEVEL)
+def cell_level(zoom: int) -> int:
+    """The cell level the map shows at a whole zoom."""
+    return min(max(zoom + CELL_ZOOM_OFFSET, MIN_CELL_LEVEL), FINE_LEVEL)
 
 
 @dataclass(frozen=True)
@@ -1504,7 +1504,7 @@ def coverage_cells(
     south: float,
     east: float,
     north: float,
-    zoom: float,
+    zoom: int,
     node: int | None,
     channel: str | None = None,
     unknown: bool = False,

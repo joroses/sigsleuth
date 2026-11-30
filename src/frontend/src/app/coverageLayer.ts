@@ -146,7 +146,8 @@ export function coverageCellsUrl(
   unknown = false,
 ): string {
   const query = areaQuery(view);
-  query.set("zoom", view.zoom.toFixed(1));
+  // The whole zoom, which nextCoverageArea refetches on.
+  query.set("zoom", String(Math.floor(view.zoom)));
   if (node !== null) query.set("node", String(node));
   if (channel !== null) query.set("channel", channel);
   if (unknown) query.set("unknown", "true");

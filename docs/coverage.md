@@ -13,6 +13,14 @@ A square's colour is the average margin of its measurements: how far the SNR sit
 - A square's details give its totals, the nodes heard there and the days it was measured, not single measurements, RSSI or times of day. Diagnostics' survey checks list the measurements.
 - The map's time window does not apply: measurements are kept `SIGSLEUTH_COVERAGE_RETENTION_DAYS` (90). Its channel filter does: it drops measurements whose sender's latest channel is another one, and surveys that cannot be on the channel: another spreading factor or bandwidth, or another radio channel's frequency.
 
+## Where nothing was heard
+
+A hatched square, about 900 m across (zoom 15), is where surveys listened and heard nothing. While recording, the phone counts the time it spends in each square with its node connected and a usable fix, and leaves out every square where its node heard any packet, including those uploads skip. When the session ends, it uploads those squares and their times. A square is hatched once surveys have spent 2 minutes in it between them, counting at most 1 minute from each, so two must agree: one alone may be silent because of where it was, parked indoors or with its node in a bag. A fine square crossed in a few seconds shows nothing either way, so these squares are larger.
+
+- A square holding any measurement that counts (below) is not hatched.
+- Hatched squares show from map zoom 9 in, and not with a node or unknown relays selected. The channel filter drops surveys that cannot be on the channel.
+- They are kept as long as measurements, counted from the end of their session.
+
 ## Which node was heard
 
 1. **Directly**: the survey node heard the sender itself, by the rule links use: no hops used, the relay byte is the sender's own, and a signal was measured.
@@ -49,6 +57,7 @@ A node's OK to MQTT setting travels in every packet it sends (`Data.bitfield` bi
 ## Limits
 
 - A node that stops working keeps its squares for up to 14 days.
+- A hatched square may only mean the mesh was quiet while surveys passed. One where a node was set up since stays hatched until a survey hears something there.
 - Moves are noticed only while MQTT sees the node. One that moved while unseen, or in steps under 25 km, keeps its old squares.
 - The survey reception bounds (30 km, 60 days) and their weight are not checked against known relays. `scripts/coverage-backtest.py DATABASE` shows how much the rules hide and how other bounds compare.
 - A node that turns OK to MQTT off stays named until a survey or a gateway reports one of its packets with the bit, and one that turns it back on stays unnamed until then. Gateways on firmware 2.7.20 and newer upload no packet with the bit off, so a node behind them is named until a survey hears it.

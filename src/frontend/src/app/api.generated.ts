@@ -1133,12 +1133,16 @@ export interface components {
     /**
      * CoverageCellList
      * @description The cells at `level` with measurements in the area, busiest first;
-     *     truncated is true when more matched than MAX_CELLS.
+     *     truncated is true when more matched than MAX_CELLS. quiet has the
+     *     squares at quiet_level in the area where surveys heard nothing
+     *     (quiet_squares).
      */
     CoverageCellList: {
       level: number;
       cells: components["schemas"]["CoverageCell"][];
       truncated: boolean;
+      quiet_level: number;
+      quiet: components["schemas"]["CoverageQuietSquare"][];
     };
     /**
      * CoverageCellNetwork
@@ -1208,6 +1212,14 @@ export interface components {
       unknown: number;
       unknown_extent: components["schemas"]["CoverageExtent"] | null;
       truncated: boolean;
+    };
+    /**
+     * CoverageQuietSquare
+     * @description A QUIET_LEVEL square where surveys heard nothing: the tile (x, y).
+     */
+    CoverageQuietSquare: {
+      x: number;
+      y: number;
     };
     /**
      * CoverageRelayNode
@@ -3072,6 +3084,7 @@ export interface components {
     Upload: {
       session: components["schemas"]["UploadSession"];
       measurements: components["schemas"]["UploadMeasurement"][];
+      quiet: components["schemas"]["UploadQuiet"] | null;
     };
     /**
      * UploadHeard
@@ -3145,13 +3158,34 @@ export interface components {
       short_name: string | null;
     };
     /**
+     * UploadQuiet
+     * @description An ended session's quiet squares. The phone decides them, as only it
+     *     sees every packet its node heard and when it was connected. ended_at_ms is
+     *     when the session ended, on the phone's clock.
+     */
+    UploadQuiet: {
+      ended_at_ms: number;
+      squares: components["schemas"]["UploadQuietSquare"][];
+    };
+    /**
+     * UploadQuietSquare
+     * @description A QUIET_LEVEL square where the survey node, connected and with a
+     *     usable fix, heard nothing for dwell_ms.
+     */
+    UploadQuietSquare: {
+      x: number;
+      y: number;
+      dwell_ms: number;
+    };
+    /**
      * UploadResult
      * @description saved counts new measurements, already_saved those the server held
      *     from an earlier upload. skipped counts unusable ones by reason. last_seq
      *     is the highest seq in the batch, saved or not, so the phone continues
      *     after it; None for an empty batch. heard has each usable measurement's
      *     heard node and possible relays when unknown, read after rescore_recent,
-     *     and nodes the names of those named.
+     *     and nodes the names of those named. quiet_saved counts new quiet
+     *     squares; None when the upload sent none.
      */
     UploadResult: {
       saved: number;
@@ -3162,6 +3196,7 @@ export interface components {
       last_seq: number | null;
       heard: components["schemas"]["UploadHeard"][];
       nodes: components["schemas"]["UploadNode"][];
+      quiet_saved: number | null;
     };
     /**
      * UploadSession

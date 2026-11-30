@@ -2638,6 +2638,11 @@ coverage.coverage_cells
   SEARCH node_current USING PRIMARY KEY
   SEARCH coverage_measurement USING INDEX coverage_measurement_sender
   SEARCH coverage_session USING PRIMARY KEY
+coverage.quiet_squares
+  SEARCH coverage_quiet USING INDEX coverage_quiet_cell
+  SEARCH coverage_measurement USING INDEX coverage_measurement_cell
+  SEARCH node_current USING PRIMARY KEY
+  SEARCH coverage_measurement USING INDEX coverage_measurement_sender
 
 ## GET /api/v1/coverage/cells?west=4&south=51&east=6&north=53&zoom=12&node=168430090&channel=LongFast
 
@@ -2722,6 +2727,11 @@ coverage.coverage_cells
   SEARCH node_current USING PRIMARY KEY
   SEARCH coverage_measurement USING INDEX coverage_measurement_sender
   SEARCH coverage_session USING PRIMARY KEY
+coverage.quiet_squares
+  SEARCH coverage_quiet USING INDEX coverage_quiet_cell
+  SEARCH coverage_measurement USING INDEX coverage_measurement_cell
+  SEARCH node_current USING PRIMARY KEY
+  SEARCH coverage_measurement USING INDEX coverage_measurement_sender
 
 ## GET /api/v1/coverage/cells/17/67320/43265
 
@@ -2915,8 +2925,12 @@ retention._delete_oldest_packets
 retention._delete_old_measurements
   SEARCH coverage_measurement USING INDEX coverage_measurement_time
 retention._delete_old_measurements
+  SEARCH coverage_quiet USING INDEX coverage_quiet_time
+retention._delete_old_measurements
   SCAN coverage_session
   SEARCH coverage_measurement USING INDEX sqlite_autoindex_coverage_measurement_1
+  SEARCH coverage_quiet USING INDEX sqlite_autoindex_coverage_quiet_1
+  SEARCH coverage_quiet USING INDEX sqlite_autoindex_coverage_quiet_1
   SEARCH coverage_measurement USING INDEX sqlite_autoindex_coverage_measurement_1
 retention._delete_unused_reported
   SCAN node_reported

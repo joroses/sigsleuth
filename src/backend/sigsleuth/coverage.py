@@ -25,6 +25,9 @@ MAX_UPLOAD_MEASUREMENTS measurements (POST /api/v1/coverage/uploads).
 - The reply names each usable measurement's heard node as the map reads it,
   for the phone's relay list; a resent batch reads what was saved. It also
   says what the measurement adds to the map (new_flags).
+- Once a session has ended, the phone may send its quiet squares: where it
+  heard nothing, and for how long (UploadQuiet). The map draws a square
+  quiet when two sessions agree (quiet_squares).
 
 The map counts a measurement unless it is proven stale, and only while its
 node is known alive or the measurement is recent (_ALIVE_SQL;
@@ -102,6 +105,17 @@ MAX_RSSI_DBM = -60
 # Revisit once surveys are saved: how many cells lose measurements, and
 # whether their margin or named relays change with more.
 MAX_PER_SESSION_CELL = 3
+# Quiet squares are Web Mercator tiles at QUIET_LEVEL, about 910 m across at
+# 42°N: a fine cell is crossed in about 10 s at 80 km/h, and a survey often
+# hears nothing for that long where there is coverage. A session's time in a
+# square counts up to QUIET_MAX_PER_SESSION_MS, so a square needs two to reach
+# QUIET_MIN_MS: one alone may be silent from its own setup (parked indoors, a
+# node in a bag). Chosen 2026-11-29 on 72 surveyed sessions: a random 2
+# minutes held no saved measurement 9% of the time, 60 s 21%. Revisit once
+# phones upload quiet squares: how many quiet squares a later survey measured.
+QUIET_LEVEL = 15
+QUIET_MIN_MS = 120_000
+QUIET_MAX_PER_SESSION_MS = 60_000
 # An MQTT report of the same sender and packet ID within this long of the
 # phone hearing it is the same transmission.
 MQTT_MATCH_MS = HOUR_MS
@@ -237,9 +251,28 @@ class UploadMeasurement(BaseModel):
         return value or None
 
 
+class UploadQuietSquare(BaseModel):
+    """A QUIET_LEVEL square where the survey node, connected and with a
+    usable fix, heard nothing for dwell_ms."""
+
+    x: int = Field(ge=0, lt=1 << QUIET_LEVEL)
+    y: int = Field(ge=0, lt=1 << QUIET_LEVEL)
+    dwell_ms: int = Field(ge=1)
+
+
+class UploadQuiet(BaseModel):
+    """An ended session's quiet squares. The phone decides them, as only it
+    sees every packet its node heard and when it was connected. ended_at_ms is
+    when the session ended, on the phone's clock."""
+
+    ended_at_ms: int
+    squares: list[UploadQuietSquare] = Field(max_length=MAX_UPLOAD_MEASUREMENTS)
+
+
 class Upload(BaseModel):
     session: UploadSession
     measurements: list[UploadMeasurement] = Field(max_length=MAX_UPLOAD_MEASUREMENTS)
+    quiet: UploadQuiet | None = None
 
 
 @dataclass(frozen=True)
@@ -296,7 +329,8 @@ class UploadResult:
     is the highest seq in the batch, saved or not, so the phone continues
     after it; None for an empty batch. heard has each usable measurement's
     heard node and possible relays when unknown, read after rescore_recent,
-    and nodes the names of those named."""
+    and nodes the names of those named. quiet_saved counts new quiet
+    squares; None when the upload sent none."""
 
     saved: int
     already_saved: int
@@ -304,6 +338,7 @@ class UploadResult:
     last_seq: int | None = None
     heard: list[UploadHeard] = field(default_factory=list)
     nodes: list[UploadNode] = field(default_factory=list)
+    quiet_saved: int | None = None
 
 
 def skip_reason(measurement: UploadMeasurement, *, now: int, max_age_days: int) -> str | None:
@@ -322,7 +357,7 @@ def skip_reason(measurement: UploadMeasurement, *, now: int, max_age_days: int) 
         return "inaccurate"
     if m.fix_age_ms is not None and m.fix_age_ms > MAX_FIX_AGE_MS:
         return "old_fix"
-    if (time_reason := _time_reason(m, now=now, max_age_days=max_age_days)) is not None:
+    if (time_reason := _time_reason(m.heard_at_ms, now=now, max_age_days=max_age_days)) is not None:
         return time_reason
     if not m.sender_node_id:
         return "no_sender"
@@ -331,10 +366,10 @@ def skip_reason(measurement: UploadMeasurement, *, now: int, max_age_days: int) 
     return None
 
 
-def _time_reason(measurement: UploadMeasurement, *, now: int, max_age_days: int) -> str | None:
-    if max_age_days and measurement.heard_at_ms < now - max_age_days * DAY_MS:
+def _time_reason(at_ms: int, *, now: int, max_age_days: int) -> str | None:
+    if max_age_days and at_ms < now - max_age_days * DAY_MS:
         return "too_old"
-    if measurement.heard_at_ms > now + MAX_FUTURE_MS:
+    if at_ms > now + MAX_FUTURE_MS:
         return "in_future"
     return None
 
@@ -343,7 +378,8 @@ def save_upload(
     connection: sqlite3.Connection, upload: Upload, *, max_age_days: int, alive_days: int
 ) -> UploadResult:
     """Save an upload's usable measurements, with their cells and heard
-    nodes, and their session. alive_days is as in _filter_values."""
+    nodes, its quiet squares, and their session. alive_days is as in
+    _filter_values."""
     now = now_ms()
     skipped: Counter[str] = Counter()
     session = upload.session
@@ -357,7 +393,7 @@ def save_upload(
         if (
             m.ok_to_mqtt is not None
             and m.sender_node_id
-            and _time_reason(m, now=now, max_age_days=max_age_days) is None
+            and _time_reason(m.heard_at_ms, now=now, max_age_days=max_age_days) is None
         ):
             bits.append((m.sender_node_id, m.ok_to_mqtt, m.heard_at_ms))
         reason = skip_reason(m, now=now, max_age_days=max_age_days)
@@ -404,14 +440,26 @@ def save_upload(
         measured = [measured[index] for index in keep]
         usable = [usable[index] for index in keep]
     points = coverage_points(connection, measured)
+    quiet = upload.quiet
+    # Saved clamped: a longer stop counts no more, and is not kept.
+    squares = (
+        [
+            (s.x, s.y, min(s.dwell_ms, QUIET_MAX_PER_SESSION_MS), quiet.ended_at_ms)
+            for s in quiet.squares
+        ]
+        if quiet is not None
+        and _time_reason(quiet.ended_at_ms, now=now, max_age_days=max_age_days) is None
+        else []
+    )
     saved = 0
+    quiet_saved = 0
     with transaction(connection):
         connection.executemany(
             "DELETE FROM coverage_measurement WHERE id = ?", [(id_,) for id_ in replaced]
         )
-        # No session without a measurement: it would keep the surveyor's radio
-        # with nothing to show.
-        if measured:
+        # No session without a measurement or quiet square: it would keep the
+        # surveyor's radio with nothing to show.
+        if measured or squares:
             connection.execute(
                 """
                 INSERT INTO coverage_session (
@@ -470,14 +518,29 @@ def save_upload(
                         "margin_db": point.margin_db,
                     },
                 ).rowcount
+            quiet_saved = connection.executemany(
+                """
+                INSERT OR IGNORE INTO coverage_quiet (
+                    session_row_id, cell_x, cell_y, dwell_ms, observed_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                [(session_row_id, *square) for square in squares],
+            ).rowcount
         for sender, bit, heard_at in bits:
             save_bit(connection, sender, bit, heard_at)
         refresh_opt_outs(connection, {sender for sender, _, _ in bits})
     seqs = [m.seq for m in upload.measurements]
     last_seq = max(seqs) if seqs else None
+    quiet_count = None if quiet is None else quiet_saved
     if not measured:
         return UploadResult(
-            saved=0, already_saved=0, skipped=dict(skipped), last_seq=last_seq, heard=[], nodes=[]
+            saved=0,
+            already_saved=0,
+            skipped=dict(skipped),
+            last_seq=last_seq,
+            heard=[],
+            nodes=[],
+            quiet_saved=quiet_count,
         )
     # Already saved rows too: when rescoring fails after the insert commits,
     # the phone gets a 503 and resends the batch, which saves nothing.
@@ -518,6 +581,7 @@ def save_upload(
         last_seq=last_seq,
         heard=heard,
         nodes=[UploadNode(n.node_id, n.long_name, n.short_name) for n in named.values()],
+        quiet_saved=quiet_count,
     )
 
 
@@ -1488,13 +1552,25 @@ class CoverageCell:
 
 
 @dataclass(frozen=True)
+class CoverageQuietSquare:
+    """A QUIET_LEVEL square where surveys heard nothing."""
+
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
 class CoverageCellList:
     """The cells at `level` with measurements in the area, busiest first;
-    truncated is true when more matched than MAX_CELLS."""
+    truncated is true when more matched than MAX_CELLS. quiet has the
+    squares at quiet_level in the area where surveys heard nothing
+    (quiet_squares)."""
 
     level: int
     cells: tuple[CoverageCell, ...]
     truncated: bool
+    quiet_level: int
+    quiet: tuple[CoverageQuietSquare, ...]
 
 
 def coverage_cells(
@@ -1514,7 +1590,9 @@ def coverage_cells(
     true (_ALIVE_SQL; alive_days as in _filter_values). With node, only
     measurements where that node was the heard node count (its radio
     footprint, which includes its own packets heard directly). With channel,
-    only measurements that can be on that channel count (_CHANNEL_SQL)."""
+    only measurements that can be on that channel count (_CHANNEL_SQL).
+    Quiet squares only from QUIET_LEVEL in, and with neither node nor
+    unknown: a merged one would cover far more than was surveyed."""
     level = cell_level(zoom)
     shift = FINE_LEVEL - level
     # Widen the area to whole cells at the level, so a cell at the edge of
@@ -1522,6 +1600,7 @@ def coverage_cells(
     x0, y0 = ((value >> shift) << shift for value in fine_cell(north, west))
     x1, y1 = ((((value >> shift) + 1) << shift) - 1 for value in fine_cell(south, east))
     filters = _point_filters(node, channel, unknown=unknown)
+    values = _filter_values(connection, node, channel, alive_days)
     # Consider aggregated cells if coverage_measurement grows past about 500k
     # rows: 200k synthetic points over a whole region took 270 ms, 420 ms
     # with _ALIVE_SQL and survey links (2026-10-16).
@@ -1548,9 +1627,14 @@ def coverage_cells(
             "y0": y0,
             "y1": y1,
             "limit": MAX_CELLS + 1,
-            **_filter_values(connection, node, channel, alive_days),
+            **values,
         },
     ).fetchall()
+    quiet = (
+        quiet_squares(connection, west=west, south=south, east=east, north=north, values=values)
+        if level >= QUIET_LEVEL and node is None and not unknown
+        else ()
+    )
     cells = tuple(
         CoverageCell(
             x=int(row["x"]),
@@ -1563,7 +1647,62 @@ def coverage_cells(
         )
         for row in rows[:MAX_CELLS]
     )
-    return CoverageCellList(level=level, cells=cells, truncated=len(rows) > MAX_CELLS)
+    return CoverageCellList(
+        level=level,
+        cells=cells,
+        truncated=len(rows) > MAX_CELLS,
+        quiet_level=QUIET_LEVEL,
+        quiet=quiet,
+    )
+
+
+def quiet_squares(
+    connection: sqlite3.Connection,
+    *,
+    west: float,
+    south: float,
+    east: float,
+    north: float,
+    values: Mapping[str, Any],
+) -> tuple[CoverageQuietSquare, ...]:
+    """The QUIET_LEVEL squares in an area where sessions that can be on the
+    channel spent QUIET_MIN_MS between them hearing nothing, and no counted
+    measurement is (values from _filter_values, without a node). Checked on
+    each square's own fine cells, not the cells listed beside it, so a square
+    at the edge of the area does not depend on how far that list reaches."""
+    shift = FINE_LEVEL - QUIET_LEVEL
+    x0, y0 = (value >> shift for value in fine_cell(north, west))
+    x1, y1 = (value >> shift for value in fine_cell(south, east))
+    # A list, not a range, so SQLite seeks each column of fine cells.
+    fine_x = ", ".join(f"(g.x << {shift}) + {offset}" for offset in range(1 << shift))
+    rows = connection.execute(
+        f"""
+        SELECT g.x, g.y FROM (
+            SELECT q.cell_x AS x, q.cell_y AS y FROM coverage_quiet AS q
+            WHERE q.cell_x BETWEEN :x0 AND :x1 AND q.cell_y BETWEEN :y0 AND :y1
+              AND q.session_row_id NOT IN (SELECT value FROM json_each(:other_sessions))
+            GROUP BY 1, 2
+            HAVING sum(q.dwell_ms) >= :quiet_min
+        ) AS g
+        WHERE NOT EXISTS (
+            SELECT 1 FROM {_MEASUREMENTS}
+            WHERE m.cell_x IN ({fine_x})
+              AND m.cell_y BETWEEN g.y << {shift} AND ((g.y + 1) << {shift}) - 1
+              {_point_filters(None, values["channel"])})
+        ORDER BY g.x, g.y
+        LIMIT :limit
+        """,
+        {
+            **values,
+            "x0": x0,
+            "x1": x1,
+            "y0": y0,
+            "y1": y1,
+            "quiet_min": QUIET_MIN_MS,
+            "limit": MAX_CELLS,
+        },
+    ).fetchall()
+    return tuple(CoverageQuietSquare(x=int(row["x"]), y=int(row["y"])) for row in rows)
 
 
 @dataclass(frozen=True)

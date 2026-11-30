@@ -109,6 +109,7 @@ def test_an_upload_saves_its_measurements_once(
             for seq in (1, 2)
         ],
         "nodes": [],
+        "quiet_saved": None,
     }
     # A retry of the same batch, and the next batch overlapping it, save nothing twice.
     assert upload(client, *batch)["already_saved"] == 2
@@ -260,6 +261,7 @@ def test_unusable_measurements_are_skipped_and_counted(client: TestClient) -> No
             }
         ],
         "nodes": [],
+        "quiet_saved": None,
     }
 
 
@@ -347,6 +349,70 @@ def test_retention_removes_old_measurements_and_empty_sessions(
 
     assert result.measurements == 2
     assert [row[0] for row in connection.execute("SELECT seq FROM coverage_measurement")] == [2]
+    assert [row[0] for row in connection.execute("SELECT uuid FROM coverage_session")] == [
+        SESSION["id"]
+    ]
+
+
+def quiet_upload(
+    client: TestClient,
+    *squares: tuple[int, int, int],
+    session: dict[str, Any] = SESSION,
+    ended_at_ms: int | None = None,
+) -> dict[str, Any]:
+    """An ended session's quiet squares, as (x, y, dwell_ms)."""
+    quiet = {
+        "ended_at_ms": now_ms() - 60_000 if ended_at_ms is None else ended_at_ms,
+        "squares": [{"x": x, "y": y, "dwell_ms": dwell} for x, y, dwell in squares],
+    }
+    response = client.post(
+        "/api/v1/coverage/uploads", json={"session": session, "measurements": [], "quiet": quiet}
+    )
+    assert response.status_code == 200, response.text
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def test_an_ended_session_saves_its_quiet_squares_once(
+    client: TestClient, connection: sqlite3.Connection
+) -> None:
+    result = quiet_upload(client, (100, 200, 45_000), (101, 200, 600_000))
+    assert (result["saved"], result["last_seq"], result["quiet_saved"]) == (0, None, 2)
+    assert quiet_upload(client, (100, 200, 45_000))["quiet_saved"] == 0
+
+    rows = connection.execute(
+        "SELECT cell_x, cell_y, dwell_ms FROM coverage_quiet ORDER BY cell_x"
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [(100, 200, 45_000), (101, 200, 60_000)]
+    # Squares alone keep their session, whose radio the channel filter reads.
+    assert [row[0] for row in connection.execute("SELECT uuid FROM coverage_session")] == [
+        SESSION["id"]
+    ]
+    assert upload(client, measurement(1))["quiet_saved"] is None
+
+
+def test_quiet_squares_of_a_session_ended_long_ago_or_ahead_are_not_saved(
+    client: TestClient, connection: sqlite3.Connection
+) -> None:
+    long_ago = now_ms() - int(timedelta(days=100).total_seconds() * 1000)
+    ahead = now_ms() + int(timedelta(hours=2).total_seconds() * 1000)
+    for ended_at_ms in (long_ago, ahead):
+        result = quiet_upload(client, (1, 1, 30_000), ended_at_ms=ended_at_ms)
+        assert result["quiet_saved"] == 0
+    assert connection.execute("SELECT count(*) FROM coverage_session").fetchone()[0] == 0
+
+
+def test_retention_keeps_a_session_while_its_quiet_squares_are_kept(
+    client: TestClient, connection: sqlite3.Connection
+) -> None:
+    now = datetime.now(UTC)
+    ended = int((now - timedelta(days=13)).timestamp() * 1000)
+    quiet_upload(client, (1, 1, 30_000), session={**SESSION, "id": "old"}, ended_at_ms=ended)
+    quiet_upload(client, (2, 2, 30_000))
+
+    apply_retention(connection, retention_days=7, now=now)
+
+    assert [row[0] for row in connection.execute("SELECT cell_x FROM coverage_quiet")] == [2]
     assert [row[0] for row in connection.execute("SELECT uuid FROM coverage_session")] == [
         SESSION["id"]
     ]
@@ -1486,6 +1552,40 @@ def direct(seq: int, sender: int, **fields: Any) -> dict[str, Any]:
 def cell_measurements(client: TestClient, **params: Any) -> int:
     cells = client.get("/api/v1/coverage/cells", params={**AREA, "zoom": 6, **params})
     return sum(cell["measurements"] for cell in cells.json()["cells"])
+
+
+def test_a_square_is_quiet_once_two_sessions_heard_nothing_there(
+    client: TestClient, connection: sqlite3.Connection
+) -> None:
+    x, y = (value >> 2 for value in fine_cell(*PHONE))
+
+    def quiet(**params: Any) -> list[tuple[int, int]]:
+        page = client.get("/api/v1/coverage/cells", params={**AREA, "zoom": 9, **params}).json()
+        assert page["quiet_level"] == 15
+        return [(square["x"], square["y"]) for square in page["quiet"]]
+
+    quiet_upload(client, (x, y, 600_000))
+    assert quiet() == []
+    quiet_upload(client, (x, y, 60_000), session=LATER)
+    assert quiet() == [(x, y)]
+    assert quiet(zoom=8) == []
+    assert quiet(node=SENDER) == []
+    assert quiet(unknown=True) == []
+    # Both surveys ran on SFNarrow's settings.
+    assert quiet(channel="SFNarrow") == [(x, y)]
+    assert quiet(channel="LongFast") == []
+
+    # A measurement anywhere in the square keeps it off once it counts: one
+    # of an unknown node 20 days old does not.
+    corner = coverage.tile_centre(17, x * 4 + 3, y * 4 + 3)
+    old = now_ms() - 20 * DAY_MS
+    upload(client, measurement(1, latitude=corner[0], longitude=corner[1], heard_at_ms=old))
+    assert quiet() == [(x, y)]
+    upload(client, measurement(2, latitude=corner[0], longitude=corner[1]))
+    assert quiet() == []
+    # Also when the view's edge leaves that measurement out.
+    west = coverage.tile_point(15, x, y)[1]
+    assert quiet(east=west + 0.001) == []
 
 
 def fine_cell_detail(client: TestClient, latitude: float, longitude: float) -> Any:

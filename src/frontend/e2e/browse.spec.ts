@@ -105,6 +105,8 @@ test("unknown relays fit and filter coverage, and toggle back to all cells", asy
             ? [cell]
             : [cell, { ...cell, x: 66108, nodes: 1 }],
         truncated: false,
+        quiet_level: 15,
+        quiet: [],
       },
     }),
   );

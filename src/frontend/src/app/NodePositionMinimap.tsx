@@ -28,6 +28,7 @@ import {
   addCoverageLayers,
   buildCoverageFeatureCollection,
   buildCoverageLines,
+  buildQuietFeatureCollection,
   cellText,
   cellsInView,
   coverageCellsUrl,
@@ -212,6 +213,7 @@ export function NodePositionMinimap({
         addCoverageLayers(
           created,
           buildCoverageFeatureCollection(null),
+          buildQuietFeatureCollection(null),
           buildCoverageLines(null, [], new Map()),
           TRACK_LAYER,
         );

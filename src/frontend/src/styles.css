@@ -648,6 +648,24 @@ thead th {
   text-align: center;
 }
 
+.coverage-legend-quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* The map's hatched squares (coverageLayer.ts hatchImage). */
+.coverage-quiet-swatch {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgb(110 118 129 / 0.86) 0 1.5px,
+    rgb(255 255 255 / 0.16) 1.5px 5px
+  );
+}
+
 .coverage-popup .maplibregl-popup-content,
 .history-popup .maplibregl-popup-content {
   padding: var(--space-1) var(--space-2);

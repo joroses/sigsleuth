@@ -87,19 +87,25 @@ def apply_retention(
 
 
 def _delete_old_measurements(connection: sqlite3.Connection, cutoff: int) -> int:
-    """Delete survey measurements heard before cutoff, then sessions left
-    with none. Coverage is not recurring like MQTT traffic: a remote drive may
-    never be repeated, so measurements have a longer limit than packets.
-    Uploads are a few thousand a day, so one transaction is short."""
+    """Delete survey measurements heard before cutoff and quiet squares of
+    sessions that ended before it, then sessions left with neither. Coverage
+    is not recurring like MQTT traffic: a remote drive may never be repeated,
+    so measurements have a longer limit than packets. Uploads are a few
+    thousand a day, so one transaction is short."""
     with transaction(connection):
         deleted = connection.execute(
             "DELETE FROM coverage_measurement WHERE heard_at < ?", (cutoff,)
         ).rowcount
-        if deleted:
+        quiet = connection.execute(
+            "DELETE FROM coverage_quiet WHERE observed_at < ?", (cutoff,)
+        ).rowcount
+        if deleted or quiet:
             connection.execute(
                 """
                 DELETE FROM coverage_session WHERE NOT EXISTS (
                     SELECT 1 FROM coverage_measurement WHERE session_row_id = coverage_session.id
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM coverage_quiet WHERE session_row_id = coverage_session.id
                 )
                 """
             )

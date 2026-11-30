@@ -140,6 +140,20 @@ CREATE INDEX coverage_measurement_cell ON coverage_measurement (cell_x, cell_y, 
 CREATE INDEX coverage_measurement_heard ON coverage_measurement (heard_node_id, heard_at);
 CREATE INDEX coverage_measurement_sender ON coverage_measurement (sender_node_id, heard_at);
 
+-- A QUIET_LEVEL square where a survey session listened and heard nothing
+-- (coverage.UploadQuiet): its time there. observed_at is when the session ended.
+CREATE TABLE coverage_quiet (
+    session_row_id INTEGER NOT NULL REFERENCES coverage_session(id) ON DELETE CASCADE,
+    cell_x INTEGER NOT NULL,
+    cell_y INTEGER NOT NULL,
+    dwell_ms INTEGER NOT NULL CHECK (dwell_ms > 0),
+    observed_at INTEGER NOT NULL,
+    PRIMARY KEY (session_row_id, cell_x, cell_y)
+) STRICT;
+
+CREATE INDEX coverage_quiet_cell ON coverage_quiet (cell_x, cell_y);
+CREATE INDEX coverage_quiet_time ON coverage_quiet (observed_at);
+
 -- Each node's latest map report (decode.MapReport), the node's own MQTT
 -- self-description on <root>/2/map/; neither a packet nor a reception.
 -- channel is its primary channel, not the channel its packets are heard on.

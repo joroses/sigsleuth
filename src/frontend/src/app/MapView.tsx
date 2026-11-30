@@ -43,9 +43,11 @@ import {
   COVERAGE_FILL_LAYER,
   COVERAGE_SOURCES,
   COVERAGE_SOURCE,
+  COVERAGE_QUIET_SOURCE,
   COVERAGE_LINES_SOURCE,
   addCoverageLayers,
   buildCoverageFeatureCollection,
+  buildQuietFeatureCollection,
   buildCoverageLines,
   cellText,
   coverageCellUrl,
@@ -58,6 +60,7 @@ import {
   type CellAddress,
   type CoverageFeatureCollection,
   type CoverageLineCollection,
+  type QuietFeatureCollection,
   type CoverageArea,
   type CoverageView,
 } from "./coverageLayer";
@@ -502,9 +505,11 @@ export function MapView({
   // The coverage layers' latest data, for the next style load.
   const coverageData = useRef<{
     cells: CoverageFeatureCollection;
+    quiet: QuietFeatureCollection;
     lines: CoverageLineCollection;
   }>({
     cells: buildCoverageFeatureCollection(null),
+    quiet: buildQuietFeatureCollection(null),
     lines: buildCoverageLines(null, [], new Map()),
   });
   // Kept as typed, so the box can be emptied; anything below 1 means 1.
@@ -1196,9 +1201,14 @@ export function MapView({
     const cells = buildCoverageFeatureCollection(
       showCoverage ? coverageCells : null,
     );
+    const quiet = buildQuietFeatureCollection(
+      showCoverage ? coverageCells : null,
+    );
     coverageData.current.cells = cells;
+    coverageData.current.quiet = quiet;
     forgetCellHover.current();
     setSourceData(map.current, COVERAGE_SOURCE, cells);
+    setSourceData(map.current, COVERAGE_QUIET_SOURCE, quiet);
   }, [showCoverage, coverageCells, coverageUnknown]);
   const shownCell = showCoverage ? cellDetail.data : null;
   useEffect(() => {
@@ -1661,6 +1671,7 @@ export function MapView({
       addCoverageLayers(
         instance,
         coverageData.current.cells,
+        coverageData.current.quiet,
         coverageData.current.lines,
         linkSourceId("direct"),
       );

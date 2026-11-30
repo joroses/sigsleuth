@@ -28,7 +28,7 @@ DATABASE_BUSY_TIMEOUT_MS = 5_000
 # Between the batches of a long write (rederive, retention), so capture gets
 # the write lock: a waiting connection retries only every 100 ms or so.
 WRITE_PAUSE_SECONDS = 0.15
-FACTS_VERSION = 7
+FACTS_VERSION = 8
 # Each takes facts from its version to the next. Survey measurements are kept
 # across them: a phone cannot resend what it has deleted.
 _FACTS_UPGRADES = {
@@ -261,6 +261,21 @@ _FACTS_UPGRADES = {
     CREATE INDEX coverage_measurement_cell ON coverage_measurement (cell_x, cell_y, heard_at);
     CREATE INDEX coverage_measurement_heard ON coverage_measurement (heard_node_id, heard_at);
     CREATE INDEX coverage_measurement_sender ON coverage_measurement (sender_node_id, heard_at);
+    """,
+    # Quiet squares. IF NOT EXISTS, as older versions' tests start from this
+    # schema.
+    7: """
+    CREATE TABLE IF NOT EXISTS coverage_quiet (
+        session_row_id INTEGER NOT NULL REFERENCES coverage_session(id) ON DELETE CASCADE,
+        cell_x INTEGER NOT NULL,
+        cell_y INTEGER NOT NULL,
+        dwell_ms INTEGER NOT NULL CHECK (dwell_ms > 0),
+        observed_at INTEGER NOT NULL,
+        PRIMARY KEY (session_row_id, cell_x, cell_y)
+    ) STRICT;
+
+    CREATE INDEX IF NOT EXISTS coverage_quiet_cell ON coverage_quiet (cell_x, cell_y);
+    CREATE INDEX IF NOT EXISTS coverage_quiet_time ON coverage_quiet (observed_at);
     """,
 }
 DERIVED_VERSION = 65

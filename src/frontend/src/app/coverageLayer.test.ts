@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CoverageHeardNode, MapNode } from "./api";
 import {
   buildCoverageLines,
+  buildQuietFeatureCollection,
   cellBounds,
   cellsInView,
   coverageCellsUrl,
@@ -41,6 +42,25 @@ describe("coverage cells", () => {
     const widthM = (east - west) * 111_320 * Math.cos((41.92 * Math.PI) / 180);
     expect(widthM).toBeGreaterThan(220);
     expect(widthM).toBeLessThan(235);
+  });
+
+  it("draws quiet squares at their own level, whatever the cells' level", () => {
+    // The zoom-15 square holding the fine cell above.
+    const quiet = buildQuietFeatureCollection({
+      level: 17,
+      truncated: false,
+      cells: [],
+      quiet_level: 15,
+      quiet: [{ x: 66107 >> 2, y: 48695 >> 2 }],
+    });
+    const [ring] = quiet.features[0].geometry.coordinates;
+    const [[west, south], , [east, north]] = ring;
+    expect(west).toBeLessThan(1.569995);
+    expect(east).toBeGreaterThan(1.569995);
+    expect(south).toBeLessThan(41.91974);
+    expect(north).toBeGreaterThan(41.91974);
+    const widthM = (east - west) * 111_320 * Math.cos((41.92 * Math.PI) / 180);
+    expect(widthM).toBeCloseTo(910, -1);
   });
 
   it("asks for the nodes heard in the exact view on the map's channel", () => {
@@ -101,6 +121,8 @@ describe("coverage cells", () => {
       level: 17,
       truncated: false,
       cells: [cell(66107), cell(66200)],
+      quiet_level: 15,
+      quiet: [],
     };
     const view = {
       west: 1.56,

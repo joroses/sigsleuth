@@ -349,6 +349,10 @@ function CoverageLegend({
           </>
         )}
       </span>
+      <span className="coverage-legend-quiet">
+        <span className="coverage-quiet-swatch" aria-hidden="true" />
+        Nothing heard
+      </span>
     </div>
   );
 }

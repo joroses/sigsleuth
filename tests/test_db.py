@@ -54,6 +54,23 @@ def test_unsupported_facts_version_requires_reset(tmp_path: Path) -> None:
         migrate_database(path)
 
 
+def test_facts_version_7_gets_the_quiet_squares_table_a_new_database_has(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "history.db"
+    migrate_database(path)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript("DROP TABLE coverage_quiet; PRAGMA user_version = 7;")
+    new_path = tmp_path / "new.db"
+    migrate_database(new_path)
+
+    assert migrate_database(path) == FACTS_VERSION
+    with closing(sqlite3.connect(path)) as upgraded, closing(sqlite3.connect(new_path)) as new:
+        for pragma in ("table_info", "index_list"):
+            query = f"PRAGMA {pragma}(coverage_quiet)"
+            assert upgraded.execute(query).fetchall() == new.execute(query).fetchall()
+
+
 def test_facts_version_1_keeps_its_measurements_and_gets_a_new_databases_table(
     tmp_path: Path,
 ) -> None:

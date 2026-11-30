@@ -16,18 +16,25 @@ import type {
 import { nodeRelayByteText, relayGuessText } from "./nodeDisplay";
 
 // The map's signal survey coverage: square cells coloured by their SNR
-// margin, and lines from a chosen cell to the nodes heard there. Cells are Web
-// Mercator tiles, so they are exactly square on the map; the server picks
-// their level from the zoom.
+// margin, hatched squares where surveys heard nothing, and lines from a chosen
+// cell to the nodes heard there. Cells are Web Mercator tiles, so they are
+// exactly square on the map; the server picks their level from the zoom.
 
 export const COVERAGE_SOURCE = "coverage-cells";
 export const COVERAGE_FILL_LAYER = "coverage-cells-fill";
 const COVERAGE_OUTLINE_LAYER = "coverage-cells-outline";
+export const COVERAGE_QUIET_SOURCE = "coverage-quiet";
+const COVERAGE_QUIET_LAYER = "coverage-quiet-fill";
+const QUIET_PATTERN = "coverage-quiet-hatch";
 export const COVERAGE_LINES_SOURCE = "coverage-lines";
 const COVERAGE_CASING_LAYER = "coverage-lines-casing";
 const COVERAGE_CERTAIN_LAYER = "coverage-lines-certain";
 const COVERAGE_GUESSED_LAYER = "coverage-lines-guessed";
-export const COVERAGE_SOURCES = [COVERAGE_SOURCE, COVERAGE_LINES_SOURCE];
+export const COVERAGE_SOURCES = [
+  COVERAGE_SOURCE,
+  COVERAGE_QUIET_SOURCE,
+  COVERAGE_LINES_SOURCE,
+];
 
 /** A cell as the API names it. */
 export interface CellAddress {
@@ -208,6 +215,22 @@ export function cellBounds({ level, x, y }: CellAddress) {
   ] as const;
 }
 
+function cellPolygon(cell: CellAddress): Polygon {
+  const [west, south, east, north] = cellBounds(cell);
+  return {
+    type: "Polygon",
+    coordinates: [
+      [
+        [west, south],
+        [east, south],
+        [east, north],
+        [west, north],
+        [west, south],
+      ],
+    ],
+  };
+}
+
 /**
  * Margin colours over 0-25 dB above the decoding limit: red at the edge of decoding,
  * amber, then greens. The links' tiers stop at 10 dB, where most survey
@@ -270,31 +293,43 @@ export function buildCoverageFeatureCollection(
   if (list === null) return { type: "FeatureCollection", features: [] };
   return {
     type: "FeatureCollection",
-    features: list.cells.map((cell) => {
-      const [west, south, east, north] = cellBounds({
-        ...cell,
-        level: list.level,
-      });
-      return {
-        type: "Feature",
-        // Numeric, as feature state needs.
-        id: cell.x * 2 ** list.level + cell.y,
-        properties: { ...cell, level: list.level },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [west, south],
-              [east, south],
-              [east, north],
-              [west, north],
-              [west, south],
-            ],
-          ],
-        },
-      };
-    }),
+    features: list.cells.map((cell) => ({
+      type: "Feature",
+      // Numeric, as feature state needs.
+      id: cell.x * 2 ** list.level + cell.y,
+      properties: { ...cell, level: list.level },
+      geometry: cellPolygon({ ...cell, level: list.level }),
+    })),
   };
+}
+
+export type QuietFeatureCollection = FeatureCollection<Polygon>;
+
+/** The squares where surveys heard nothing, at the list's quiet level. */
+export function buildQuietFeatureCollection(
+  list: CoverageCellList | null,
+): QuietFeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: (list?.quiet ?? []).map((square) => ({
+      type: "Feature",
+      properties: {},
+      geometry: cellPolygon({ ...square, level: list!.quiet_level }),
+    })),
+  };
+}
+
+// The lines run across tile edges, so the pattern repeats seamlessly.
+function hatchImage() {
+  const size = 8;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      data.set(
+        (x + y) % size < 2 ? [110, 118, 129, 220] : [255, 255, 255, 40],
+        (y * size + x) * 4,
+      );
+  return { width: size, height: size, data };
 }
 
 interface LineProperties {
@@ -344,13 +379,33 @@ export function buildCoverageLines(
   return { type: "FeatureCollection", features };
 }
 
-/** The cell layers, under beforeId, and the line layers above them. */
+/**
+ * The quiet squares under the cell layers, under beforeId, and the line
+ * layers above them.
+ */
 export function addCoverageLayers(
   map: Map,
   cells: CoverageFeatureCollection,
+  quiet: QuietFeatureCollection,
   lines: CoverageLineCollection,
   beforeId: string,
 ): void {
+  if (!map.hasImage(QUIET_PATTERN)) map.addImage(QUIET_PATTERN, hatchImage());
+  map.addSource(COVERAGE_QUIET_SOURCE, { type: "geojson", data: quiet });
+  map.addLayer(
+    {
+      id: COVERAGE_QUIET_LAYER,
+      type: "fill",
+      source: COVERAGE_QUIET_SOURCE,
+      // No antialiasing, which draws seams where squares meet.
+      paint: {
+        "fill-pattern": QUIET_PATTERN,
+        "fill-opacity": 0.8,
+        "fill-antialias": false,
+      },
+    },
+    beforeId,
+  );
   map.addSource(COVERAGE_SOURCE, { type: "geojson", data: cells });
   map.addLayer(
     {

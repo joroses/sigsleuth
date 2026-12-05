@@ -103,6 +103,7 @@ def test_an_upload_saves_its_measurements_once(
         "saved": 2,
         "already_saved": 0,
         "skipped": {},
+        "capped": 0,
         "last_seq": 2,
         "heard": [
             {"seq": seq, "node_id": None, "how": "unknown", "candidates": [], **no_link, **first}
@@ -242,6 +243,7 @@ def test_unusable_measurements_are_skipped_and_counted(client: TestClient) -> No
             "too_old": 1,
             "in_future": 1,
         },
+        "capped": 0,
         "last_seq": 6,
         "heard": [
             {
@@ -2111,18 +2113,15 @@ def test_a_session_keeps_three_measurements_per_cell_and_relay_byte(
     client: TestClient, connection: sqlite3.Connection
 ) -> None:
     batch = [measurement(seq) for seq in range(1, 5)]
-    assert upload(client, *batch)["skipped"] == {"cell_cap": 1}
+    first = upload(client, *batch)
+    assert (first["skipped"], first["capped"]) == ({}, 1)
     # Each other relay byte, cell and session has its own three.
     others = [measurement(5, relay_byte=27), measurement(6, latitude=41.93)]
     assert upload(client, *others)["saved"] == 2
     assert upload(client, measurement(1), session=LATER)["saved"] == 1
     # A retry gets the same answer.
     retried = upload(client, *batch)
-    assert (retried["saved"], retried["already_saved"], retried["skipped"]) == (
-        0,
-        3,
-        {"cell_cap": 1},
-    )
+    assert (retried["saved"], retried["already_saved"], retried["capped"]) == (0, 3, 1)
     assert sorted(saved_seqs(connection)) == [1, 1, 2, 3, 5, 6]
 
 
@@ -2133,12 +2132,12 @@ def test_a_seq_repeated_in_a_batch_takes_no_place_in_its_cell(
     batch = [measurement(seq, heard_at_ms=at) for seq in (1, 1, 2, 3, 4, 4)]
     reply = upload(client, *batch)
 
-    assert (reply["saved"], reply["already_saved"], reply["skipped"]) == (3, 1, {"cell_cap": 2})
+    assert (reply["saved"], reply["already_saved"], reply["capped"]) == (3, 1, 2)
     assert sorted(saved_seqs(connection)) == [1, 2, 3]
     # A repeated relayed copy goes with its first when a direct one replaces it.
     copies = [measurement(seq, heard_at_ms=at) for seq in (1, 2, 3, 3)]
     reply = upload(client, *copies, direct(5, RELAY, heard_at_ms=at), session=LATER)
-    assert (reply["saved"], reply["skipped"]) == (3, {"cell_cap": 2})
+    assert (reply["saved"], reply["capped"]) == (3, 2)
 
 
 @pytest.mark.parametrize("later", [False, True])
@@ -2151,7 +2150,7 @@ def test_a_direct_reception_replaces_the_newest_relayed_one_in_a_full_cell(
     batches = [relayed, [heard]] if later else [[*relayed, heard]]
     replies = [upload(client, *batch) for batch in batches]
 
-    assert sum(reply["skipped"].get("cell_cap", 0) for reply in replies) == (0 if later else 1)
+    assert sum(reply["capped"] for reply in replies) == (0 if later else 1)
     assert sorted(saved_seqs(connection)) == [1, 2, 4]
     # It names the relayed ones left.
     assert links(connection) == [(1, RELAY), (2, RELAY)]
@@ -2164,7 +2163,7 @@ def test_a_full_cell_of_direct_receptions_keeps_them(
     client: TestClient, connection: sqlite3.Connection
 ) -> None:
     upload(client, *(direct(seq, RELAY) for seq in (1, 2, 3)))
-    assert upload(client, direct(4, RELAY))["skipped"] == {"cell_cap": 1}
+    assert upload(client, direct(4, RELAY))["capped"] == 1
     assert sorted(saved_seqs(connection)) == [1, 2, 3]
 
 

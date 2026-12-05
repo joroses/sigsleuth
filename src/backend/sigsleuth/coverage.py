@@ -10,9 +10,10 @@ MAX_UPLOAD_MEASUREMENTS measurements (POST /api/v1/coverage/uploads).
   reply's last_seq tells the phone where to continue.
 - Unusable rows are skipped and counted by reason, never fatal: no position,
   a fix worse than MAX_ACCURACY_M or older than MAX_FIX_AGE_MS, a time
-  outside the age limit or more than MAX_FUTURE_MS ahead, a signal of
-  MAX_RSSI_DBM or stronger, or past a session's cap per fine cell and
-  relay byte (_cell_cap).
+  outside the age limit or more than MAX_FUTURE_MS ahead, or a signal of
+  MAX_RSSI_DBM or stronger. Usable rows past a session's cap per fine cell
+  and relay byte (_cell_cap) are not saved either, but counted apart as
+  capped: nothing was wrong with them.
 - Everything is read before the write transaction opens, so it holds the
   write lock, which capture also needs, only to insert, to save its senders'
   OK to MQTT bits (reported.save_bit; skipped rows' too, unless their time
@@ -325,7 +326,8 @@ class UploadNode:
 @dataclass(frozen=True)
 class UploadResult:
     """saved counts new measurements, already_saved those the server held
-    from an earlier upload. skipped counts unusable ones by reason. last_seq
+    from an earlier upload. skipped counts unusable ones by reason, capped
+    usable ones left out by the cell cap (_cell_cap). last_seq
     is the highest seq in the batch, saved or not, so the phone continues
     after it; None for an empty batch. heard has each usable measurement's
     heard node and possible relays when unknown, read after rescore_recent,
@@ -335,6 +337,7 @@ class UploadResult:
     saved: int
     already_saved: int
     skipped: dict[str, int] = field(default_factory=dict)
+    capped: int = 0
     last_seq: int | None = None
     heard: list[UploadHeard] = field(default_factory=list)
     nodes: list[UploadNode] = field(default_factory=list)
@@ -435,8 +438,8 @@ def save_upload(
         )
     measured = _as_saved(connection, session.id, rows)
     keep, replaced = _cell_cap(connection, session.id, measured)
-    if len(keep) < len(measured):
-        skipped["cell_cap"] += len(measured) - len(keep)
+    capped = len(measured) - len(keep)
+    if capped:
         measured = [measured[index] for index in keep]
         usable = [usable[index] for index in keep]
     points = coverage_points(connection, measured)
@@ -537,6 +540,7 @@ def save_upload(
             saved=0,
             already_saved=0,
             skipped=dict(skipped),
+            capped=capped,
             last_seq=last_seq,
             heard=[],
             nodes=[],
@@ -578,6 +582,7 @@ def save_upload(
         saved=saved,
         already_saved=len(measured) - saved,
         skipped=dict(skipped),
+        capped=capped,
         last_seq=last_seq,
         heard=heard,
         nodes=[UploadNode(n.node_id, n.long_name, n.short_name) for n in named.values()],

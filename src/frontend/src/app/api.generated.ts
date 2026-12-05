@@ -1215,7 +1215,7 @@ export interface components {
     };
     /**
      * CoverageQuietSquare
-     * @description A QUIET_LEVEL square where surveys heard nothing: the tile (x, y).
+     * @description A QUIET_LEVEL square where surveys heard nothing.
      */
     CoverageQuietSquare: {
       x: number;
@@ -3180,7 +3180,8 @@ export interface components {
     /**
      * UploadResult
      * @description saved counts new measurements, already_saved those the server held
-     *     from an earlier upload. skipped counts unusable ones by reason. last_seq
+     *     from an earlier upload. skipped counts unusable ones by reason, capped
+     *     usable ones left out by the cell cap (_cell_cap). last_seq
      *     is the highest seq in the batch, saved or not, so the phone continues
      *     after it; None for an empty batch. heard has each usable measurement's
      *     heard node and possible relays when unknown, read after rescore_recent,
@@ -3193,6 +3194,8 @@ export interface components {
       skipped: {
         [key: string]: number;
       };
+      /** @default 0 */
+      capped: number;
       last_seq: number | null;
       heard: components["schemas"]["UploadHeard"][];
       nodes: components["schemas"]["UploadNode"][];
